@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SDGs 짝 맞추기 게임</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        body, #root { min-height: 100vh; min-height: 100dvh; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+    </style>
+</head>
+<body class="bg-gray-50 select-none">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- 사운드 엔진 (Web Audio API) ---
+        // 컴퓨터 공학적 접근: 외부 파일 의존성 없이 오실레이터로 파형을 직접 합성합니다.
+        const playSound = (type) => {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return;
+                
+                const ctx = new AudioContext();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+
+                const now = ctx.currentTime;
+
+                switch (type) {
+                    case 'click': // 가벼운 팝 소리 (Sine wave)
+                        osc.type = 'sine';
+                        osc.frequency.setValueAtTime(800, now);
+                        osc.frequency.exponentialRampToValueAtTime(400, now + 0.05);
+                        gain.gain.setValueAtTime(0.1, now);
+                        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+                        osc.start(now);
+                        osc.stop(now + 0.05);
+                        break;
+
+                    case 'match': // 성공 화음 (Triangle wave)
+                        // 첫 번째 음
+                        osc.type = 'triangle';
+                        osc.frequency.setValueAtTime(523.25, now); // C5
+                        gain.gain.setValueAtTime(0.1, now);
+                        gain.gain.linearRampToValueAtTime(0, now + 0.1);
+                        osc.start(now);
+                        osc.stop(now + 0.1);
+
+                        // 두 번째 음 (E5) - 약간의 딜레이 후 재생
+                        setTimeout(() => {
+                            const ctx2 = new AudioContext();
+                            const osc2 = ctx2.createOscillator();
+                            const gain2 = ctx2.createGain();
+                            osc2.connect(gain2);
+                            gain2.connect(ctx2.destination);
+                            osc2.type = 'triangle';
+                            osc2.frequency.setValueAtTime(659.25, ctx2.currentTime);
+                            gain2.gain.setValueAtTime(0.1, ctx2.currentTime);
+                            gain2.gain.exponentialRampToValueAtTime(0.01, ctx2.currentTime + 0.2);
+                            osc2.start(ctx2.currentTime);
+                            osc2.stop(ctx2.currentTime + 0.2);
+                        }, 100);
+                        break;
+
+                    case 'mismatch': // 실패 버저 (Sawtooth wave)
+                        osc.type = 'sawtooth';
+                        osc.frequency.setValueAtTime(150, now); // 낮은 음
+                        osc.frequency.linearRampToValueAtTime(100, now + 0.2);
+                        gain.gain.setValueAtTime(0.1, now);
+                        gain.gain.linearRampToValueAtTime(0, now + 0.2);
+                        osc.start(now);
+                        osc.stop(now + 0.2);
+                        break;
+
+                    case 'win': // 승리 팡파레
+                        [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
+                             setTimeout(() => {
+                                const ctxW = new AudioContext();
+                                const o = ctxW.createOscillator();
+                                const g = ctxW.createGain();
+                                o.connect(g);
+                                g.connect(ctxW.destination);
+                                o.type = 'triangle';
+                                o.frequency.value = freq;
+                                g.gain.setValueAtTime(0.1, ctxW.currentTime);
+                                g.gain.exponentialRampToValueAtTime(0.001, ctxW.currentTime + 0.4);
+                                o.start(ctxW.currentTime);
+                                o.stop(ctxW.currentTime + 0.4);
+                             }, i * 150);
+                        });
+                        break;
+                }
+            } catch (e) {
+                console.error("Audio Play Error", e);
+            }
+        };
+
+        // --- 아이콘 컴포넌트 ---
+        const IconBase = ({ children, size = 24, className = "", ...props }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>{children}</svg>
+        );
+        const Globe = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></IconBase>;
+        const Trophy = (props) => <IconBase {...props}><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></IconBase>;
+        const RefreshCw = (props) => <IconBase {...props}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></IconBase>;
+        const TimerIcon = (props) => <IconBase {...props}><line x1="10" y1="2" x2="14" y2="2"/><line x1="12" y1="14" x2="15" y2="11"/><circle cx="12" cy="14" r="8"/></IconBase>;
+        
+        const Heart = (props) => <IconBase {...props}><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></IconBase>;
+        const Utensils = (props) => <IconBase {...props}><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></IconBase>;
+        const Activity = (props) => <IconBase {...props}><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></IconBase>;
+        
+        const FALLBACK_ICONS = { 1: Heart, 2: Utensils, 3: Activity };
+
+        // [수정 완료] 데이터 구조 정상화 (img 속성 및 color 속성 복구)
+        const SDGs_DATA = [
+            { id: 1, title: "모든 형태의 빈곤종결", color: "#E5243B", img: "SDGS 1.png" },
+            { id: 2, title: "기아해소, 식량안보와 지속가능한 농업발전", color: "#DDA63A", img: "SDGS 2.png" },
+            { id: 3, title: "건강 보장과 모든 연령대 인구의 복지증진", color: "#4C9F38", img: "SDGS 3.png" },
+            { id: 4, title: "양질의 포괄적인 교육제공과 평생학습기회 제공", color: "#C5192D", img: "SDGS 4.png" },
+            { id: 5, title: "성평등 달성과 모든 여성과 여아의 역량강화", color: "#FF3A21", img: "SDGS 5.png" },
+            { id: 6, title: "물과 위생의 보장 및 지속가능한 관리", color: "#26BDE2", img: "SDGS 6.png" },
+            { id: 7, title: "적정가격의 지속가능한 에너지 제공", color: "#FCC30B", img: "SDGS 7.png" },
+            { id: 8, title: "지속가능한 경제성장 및 양질의 일자리와 고용보장", color: "#A21942", img: "SDGS 8.png" },
+            { id: 9, title: "사회기반시설 구축, 지속가능한 산업화 증진", color: "#FD6925", img: "SDGS 9.png" },
+            { id: 10, title: "국가 내, 국가 간의 불평등 해소", color: "#DD1367", img: "SDGS 10.png" },
+            { id: 11, title: "안전하고 복원력 있는 지속가능한 도시와 인간거주", color: "#FD9D24", img: "SDGS 11.png" },
+            { id: 12, title: "지속가능한 소비와 생산 패턴 보장", color: "#BF8B2E", img: "SDGS 12.png" },
+            { id: 13, title: "기후변화에 대한 영향방지와 긴급조치", color: "#3F7E44", img: "SDGS 13.png" },
+            { id: 14, title: "해양, 바다, 해양자원의 지속가능한 보존노력", color: "#0A97D9", img: "SDGS 14.png" },
+            { id: 15, title: "육지생태계 보존과 삼림보존, 사막화방지, 생물다양성 유지", color: "#56C02B", img: "SDGS 15.png" },
+            { id: 16, title: "평화적, 포괄적 사회증진, 모두가 접근가능한 사법제도와 포괄적 행정제도 확립", color: "#00689D", img: "SDGS 16.png" },
+            { id: 17, title: "이 목표들의 이행수단 강화와 기업 및 의회, 국가 간의 글로벌파트너십 활성화", color: "#19486A", img: "SDGS 17.png" },
+        ];
+
+        const GAME_DURATION = 100;
+
+        function App() {
+            const [cards, setCards] = useState([]);
+            const [selectedCards, setSelectedCards] = useState([]);
+            const [matchedIds, setMatchedIds] = useState(new Set());
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [timeLeft, setTimeLeft] = useState(GAME_DURATION);
+            const [isGameActive, setIsGameActive] = useState(false);
+            const [isTimeUp, setIsTimeUp] = useState(false);
+
+            useEffect(() => {
+                initializeGame();
+            }, []);
+
+            const initializeGame = () => {
+                const deck = [];
+                // 데이터 자체를 한 번 섞어서 카드 생성 순서를 무작위로 만듦
+                const shuffledData = [...SDGs_DATA].sort(() => Math.random() - 0.5);
+
+                shuffledData.forEach((sdg) => {
+                    deck.push({
+                        uniqueId: `${sdg.id}-img`,
+                        sdgId: sdg.id,
+                        type: 'image',
+                        content: sdg.img, 
+                        color: sdg.color,
+                        label: `Goal ${sdg.id}`
+                    });
+                    deck.push({
+                        uniqueId: `${sdg.id}-text`,
+                        sdgId: sdg.id,
+                        type: 'text',
+                        content: sdg.title,
+                        color: sdg.color,
+                        label: 'Goal'
+                    });
+                });
+
+                // 강화된 Fisher-Yates 셔플: 2번 반복하여 확실하게 섞음
+                for (let k = 0; k < 2; k++) {
+                    for (let i = deck.length - 1; i > 0; i--) {
+                        const j = Math.floor(Math.random() * (i + 1));
+                        [deck[i], deck[j]] = [deck[j], deck[i]];
+                    }
+                }
+
+                setCards(deck);
+                setMatchedIds(new Set());
+                setSelectedCards([]);
+                setIsProcessing(false);
+                setTimeLeft(GAME_DURATION);
+                setIsGameActive(true);
+                setIsTimeUp(false);
+            };
+
+            useEffect(() => {
+                let timerId;
+                if (isGameActive && timeLeft > 0) {
+                    timerId = setInterval(() => {
+                        setTimeLeft((prev) => prev - 1);
+                    }, 1000);
+                } else if (timeLeft === 0 && isGameActive) {
+                    setIsGameActive(false);
+                    setIsTimeUp(true);
+                }
+                return () => clearInterval(timerId);
+            }, [isGameActive, timeLeft]);
+
+            const handleCardClick = (card) => {
+                if (!isGameActive || matchedIds.has(card.sdgId) || isProcessing || selectedCards.find(c => c.uniqueId === card.uniqueId)) {
+                    return;
+                }
+                
+                // 클릭음 재생
+                playSound('click');
+
+                const newSelected = [...selectedCards, card];
+                setSelectedCards(newSelected);
+                if (newSelected.length === 2) {
+                    setIsProcessing(true);
+                    checkMatch(newSelected);
+                }
+            };
+
+            const checkMatch = (selection) => {
+                const [card1, card2] = selection;
+                if (card1.sdgId === card2.sdgId) {
+                    // 정답음 재생
+                    playSound('match');
+                    
+                    setMatchedIds(prev => {
+                        const newSet = new Set([...prev, card1.sdgId]);
+                        if (newSet.size === SDGs_DATA.length) {
+                            setIsGameActive(false);
+                            // 승리음 재생 (약간 딜레이)
+                            setTimeout(() => playSound('win'), 500);
+                        }
+                        return newSet;
+                    });
+                    setSelectedCards([]);
+                    setIsProcessing(false);
+                } else {
+                    // 오답음 재생
+                    playSound('mismatch');
+                    
+                    setTimeout(() => {
+                        setSelectedCards([]);
+                        setIsProcessing(false);
+                    }, 800);
+                }
+            };
+
+            const getResultMessage = () => {
+                if (matchedIds.size === SDGs_DATA.length) return "모든 목표 달성!";
+                return "시간 종료!";
+            };
+
+            return (
+                <div className="flex flex-col items-center p-4 md:p-6 max-w-7xl mx-auto w-full h-full animate-fade-in">
+                    <header className="w-full flex justify-between items-center mb-4 bg-white p-3 rounded-xl shadow-sm border border-gray-100 sticky top-0 z-30">
+                        <div className="flex items-center gap-2">
+                             <div className="bg-blue-100 p-2 rounded-lg"><Globe className="w-6 h-6 text-blue-600" /></div>
+                            <div className="flex flex-col">
+                                <span className="text-xs text-gray-500 font-medium">Score</span>
+                                <span className="text-xl font-bold text-gray-800 leading-none">{matchedIds.size}<span className="text-sm text-gray-400 font-normal">/17</span></span>
+                            </div>
+                        </div>
+                        <div className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold transition-colors ${timeLeft <= 10 ? 'bg-red-50 text-red-600 animate-pulse' : 'bg-gray-100 text-gray-700'}`}>
+                            <TimerIcon className="w-5 h-5" />
+                            <span className="text-xl tabular-nums">{timeLeft}</span>
+                        </div>
+                    </header>
+
+                    <div className="grid grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2 w-full pb-8">
+                        {cards.map((card) => {
+                            const isSelected = selectedCards.find(c => c.uniqueId === card.uniqueId);
+                            const isMatched = matchedIds.has(card.sdgId);
+                            
+                            let cardStyle = "bg-white border border-gray-200 shadow-sm";
+                            if (isMatched) cardStyle = "bg-gray-100 border-gray-200 opacity-40 grayscale";
+                            else if (isSelected) cardStyle = "ring-2 ring-blue-500 border-blue-500 z-10 shadow-lg";
+                            else cardStyle = isGameActive ? "active:scale-95 cursor-pointer" : "opacity-80";
+
+                            const FallbackIcon = FALLBACK_ICONS[card.sdgId] || Globe;
+
+                            return (
+                                <div key={card.uniqueId} onClick={() => handleCardClick(card)} className={`relative aspect-[3/4] rounded-lg flex flex-col items-center justify-center p-1 text-center transition-all duration-200 select-none overflow-hidden ${cardStyle}`}>
+                                    {card.type === 'image' ? (
+                                        <div className="w-full h-full flex items-center justify-center relative bg-white">
+                                            <img 
+                                                src={card.content} 
+                                                alt={card.label} 
+                                                className="w-full h-full object-contain p-1"
+                                                onError={(e) => {
+                                                    e.target.style.display = 'none'; 
+                                                    e.target.parentElement.innerHTML = `
+                                                        <div class="flex flex-col items-center justify-center h-full px-1">
+                                                            <div class="w-2 h-2 rounded-full mb-1 bg-red-500 animate-pulse"></div>
+                                                            <span class="text-[8px] text-red-500 font-bold break-all leading-tight">
+                                                                파일없음:<br/>${card.content}
+                                                            </span>
+                                                        </div>
+                                                    `;
+                                                }}
+                                            />
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-col h-full w-full justify-between py-2">
+                                            <div className="flex-1 flex items-center justify-center">
+                                                <span className="text-[10px] sm:text-xs font-bold break-keep leading-snug line-clamp-4" style={{ color: isMatched ? '#888' : '#333' }}>
+                                                    {card.content}
+                                                </span>
+                                            </div>
+                                            <div className="h-1 w-full rounded-full mt-1" style={{ backgroundColor: isMatched ? '#ddd' : card.color }}></div>
+                                        </div>
+                                    )}
+                                    {isMatched && (
+                                        <div className="absolute inset-0 flex items-center justify-center bg-white/50 backdrop-blur-[1px] z-20">
+                                            <div className="bg-green-500 text-white p-1 rounded-full shadow-sm animate-bounce"><Trophy size={16} /></div>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    {!isGameActive && (matchedIds.size === SDGs_DATA.length || isTimeUp) && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full text-center relative overflow-hidden">
+                                <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${matchedIds.size === 17 ? 'bg-yellow-100 text-yellow-500' : 'bg-gray-100 text-gray-500'}`}>
+                                    <Trophy size={32} />
+                                </div>
+                                <h2 className="text-xl font-bold text-gray-800 mb-1">{getResultMessage()}</h2>
+                                <p className="text-gray-500 text-sm mb-6">최종 점수: {matchedIds.size} / 17</p>
+                                <button onClick={initializeGame} className="w-full py-3 bg-blue-600 active:bg-blue-700 text-white rounded-xl font-bold transition-colors shadow-lg flex items-center justify-center gap-2">
+                                    <RefreshCw size={20} /> 다시 시작
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
